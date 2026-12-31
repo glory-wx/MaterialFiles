@@ -1,0 +1,86 @@
+name: Build SMB3 test APK
+on:
+  push:
+    branches: [fix/smb3-encryption]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android toolchain
+        run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370" "cmake;3.22.1"
+      - name: Functional SMB3 encryption regression test
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -F 'SMBClient(SmbConfig.builder().withEncryptData(true).build())' app/src/main/java/me/zhanghai/android/files/provider/smb/client/Client.kt
+          sudo apt-get update -qq
+          sudo apt-get install -y samba
+          sudo useradd --no-create-home --shell /usr/sbin/nologin smb3ci
+          root=/tmp/materialfiles-smb3-ci
+          sudo mkdir -p "$root/share" "$root/private" "$root/lock" "$root/state" "$root/cache"
+          sudo chmod 755 "$root"
+          sudo chmod 777 "$root/share"
+          cat > "$RUNNER_TEMP/smb3.conf" <<EOF
+          [global]
+          server role = standalone server
+          interfaces = 127.0.0.1
+          bind interfaces only = yes
+          smb ports = 1445
+          server min protocol = SMB3_00
+          server max protocol = SMB3_00
+          smb encrypt = required
+          server signing = mandatory
+          disable netbios = yes
+          passdb backend = tdbsam:$root/private/passdb.tdb
+          private dir = $root/private
+          lock directory = $root/lock
+          state directory = $root/state
+          cache directory = $root/cache
+          pid directory = $root
+          log file = $root/smbd.log
+          [test]
+          path = $root/share
+          read only = no
+          valid users = smb3ci
+          EOF
+          printf '%s\n%s\n' smb3-ci-only smb3-ci-only | sudo smbpasswd -s -a smb3ci -c "$RUNNER_TEMP/smb3.conf"
+          sudo smbd --foreground --no-process-group --configfile="$RUNNER_TEMP/smb3.conf" &
+          server_pid=$!
+          trap 'sudo kill "$server_pid" 2>/dev/null || true' EXIT
+          sleep 2
+          chmod +x gradlew
+          ./gradlew -p smb3-smoke run --no-daemon --stacktrace
+      - name: Restore fork signing key
+        env:
+          STORE_B64: ${{ secrets.SMB3_SIGNING_STORE }}
+        run: |
+          test -n "$STORE_B64"
+          printf '%s' "$STORE_B64" | base64 --decode > "$RUNNER_TEMP/smb3-signing.p12"
+          chmod 600 "$RUNNER_TEMP/smb3-signing.p12"
+      - name: Build standalone free test APK
+        env:
+          SMB3_STORE_FILE: ${{ runner.temp }}/smb3-signing.p12
+          SMB3_STORE_PASSWORD: ${{ secrets.SMB3_STORE_PASSWORD }}
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Package APK and checksum
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/MaterialFiles-1.7.5-smb3.1.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose dist/*.apk
+          cd dist
+          sha256sum *.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaterialFiles-SMB3
+          path: dist/*
+          retention-days: 30

@@ -1,0 +1,4 @@
+plugins { id 'application' }
+repositories { mavenCentral() }
+dependencies { implementation 'com.hierynomus:smbj:0.11.5' }
+application { mainClass = 'Smb3Smoke' }
