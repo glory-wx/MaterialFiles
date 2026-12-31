@@ -57,9 +57,8 @@ jobs:
           valid users = smb3ci
           EOF
           printf '%s\n%s\n' smb3-ci-only smb3-ci-only | sudo smbpasswd -s -a smb3ci -c "$RUNNER_TEMP/smb3.conf"
-          sudo smbd --foreground --no-process-group --configfile="$RUNNER_TEMP/smb3.conf" &
-          server_pid=$!
-          trap 'sudo kill "$server_pid" 2>/dev/null || true' EXIT
+          sudo smbd --daemon --configfile="$RUNNER_TEMP/smb3.conf"
+          trap 'sudo kill "$(sudo cat "$root/smbd.pid")" 2>/dev/null || true' EXIT
           sleep 2
           chmod +x gradlew
           ./gradlew -p smb3-smoke run --no-daemon --stacktrace

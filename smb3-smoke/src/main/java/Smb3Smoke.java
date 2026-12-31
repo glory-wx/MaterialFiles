@@ -1,4 +1,5 @@
 import com.hierynomus.msdtyp.AccessMask;
+import com.hierynomus.msfscc.fileinformation.FileIdFullDirectoryInformation;
 import com.hierynomus.mserref.NtStatus;
 import com.hierynomus.mssmb2.SMB2CreateDisposition;
 import com.hierynomus.mssmb2.SMB2ShareAccess;
@@ -50,7 +51,7 @@ public final class Smb3Smoke {
                     throw new AssertionError("Read/write mismatch");
                 }
             }
-            if (share.list().stream().noneMatch(entry -> name.equals(entry.getFileName()))) {
+            if (share.list("", FileIdFullDirectoryInformation.class).stream().noneMatch(entry -> name.equals(entry.getFileName()))) {
                 throw new AssertionError("Directory listing did not contain test file");
             }
             share.rm(name);
