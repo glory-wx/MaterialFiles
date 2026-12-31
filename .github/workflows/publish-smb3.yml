@@ -1,0 +1,37 @@
+name: Publish tested SMB3 APK
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Build SMB3 test APK run ID
+        required: true
+        default: '52934675036'
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish verified build as a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run view "$RUN_ID" --json conclusion,headBranch,headSha,workflowName > run.json
+          jq -e '.conclusion == "success" and .headBranch == "fix/smb3-encryption" and .workflowName == "Build SMB3 test APK"' run.json
+          commit=$(jq -r .headSha run.json)
+          gh run download "$RUN_ID" --name MaterialFiles-SMB3 --dir dist
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify dist/*.apk || {
+            sdkmanager "build-tools;37.0.0"
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify dist/*.apk
+          }
+          gh release create v1.7.5-smb3.1 dist/*.apk dist/SHA256SUMS.txt \
+            --target "$commit" --prerelease --title 'Material Files SMB3 1.7.5-smb3.1' \
+            --notes-file SMB3-RELEASE.md
